@@ -303,6 +303,26 @@ TPButton.LayoutOrder = 4
 TPButton.Size = UDim2.new(1, 0, 0, 42)
 addStroke(TPButton, Theme.Accent, 1)
 
+-- Spawn timer row at the bottom of the panel
+local TimerRow = Instance.new("Frame")
+TimerRow.Name = "TimerRow"
+TimerRow.Parent = Body
+TimerRow.LayoutOrder = 5
+TimerRow.Size = UDim2.new(1, 0, 0, 50)
+TimerRow.BackgroundColor3 = Theme.Surface
+TimerRow.BorderSizePixel = 0
+addCorner(TimerRow, 8)
+
+local TimerLabel = newLabel(TimerRow, "Next fruit in ~--:--", 15, Theme.Text, true)
+TimerLabel.Position = UDim2.new(0, 0, 0, 6)
+TimerLabel.Size = UDim2.new(1, 0, 0, 22)
+TimerLabel.TextXAlignment = Enum.TextXAlignment.Center
+
+local TimerSub = newLabel(TimerRow, "", 11, Theme.SubText, false)
+TimerSub.Position = UDim2.new(0, 0, 0, 29)
+TimerSub.Size = UDim2.new(1, 0, 0, 16)
+TimerSub.TextXAlignment = Enum.TextXAlignment.Center
+
 makeDraggable(Header, MainFrame)
 
 local minimized = false
@@ -320,9 +340,29 @@ local LocalPlayer = Players.LocalPlayer
 local espEnabled = false
 local espObjects = {}
 
-local flySpeed = 320 -- studs per second, uncalibrated; if you get pulled back, lower it (try 250, then 150)
+local flySpeed = 300 -- studs per second, uncalibrated; if you get pulled back, lower it (try 250, then 150)
 local noclipGraceSeconds = 5 -- after arriving, noclip stays on this long waiting for the pickup
 local flying = false
+
+-- Spawn timer. Intervals and despawn time come from the Blox Fruits wiki and game description.
+-- Assumptions (unverified): the cycle starts at server start, and "weekend" means Saturday/Sunday in UTC.
+local weekdayIntervalSeconds = 3600
+local weekendIntervalSeconds = 2700
+local fruitLifetimeSeconds = 1200
+local spawnDebounceSeconds = 30 -- fruits appearing within this window count as one spawn event
+local lastSpawnServerTime = nil -- Workspace.DistributedGameTime at the last spawn this script saw
+
+local function serverNow()
+    return game.Workspace.DistributedGameTime
+end
+
+local function currentInterval()
+    local wday = os.date("!*t").wday -- 1 = Sunday, 7 = Saturday
+    if wday == 1 or wday == 7 then
+        return weekendIntervalSeconds
+    end
+    return weekdayIntervalSeconds
+end
 
 local autoTeleportEnabled = false
 local pendingAuto = false -- a fruit spawned while a flight was running
@@ -640,6 +680,50 @@ game.Workspace.ChildAdded:Connect(function(child)
         pendingAuto = true
     else
         teleportToClosestFruit(true)
+    end
+end)
+
+-- Spawn timer: remember when a fruit appeared so the countdown can sync to it
+game.Workspace.ChildAdded:Connect(function(child)
+    if not child.Name:find("Fruit") then return end
+
+    local now = serverNow()
+    if lastSpawnServerTime and (now - lastSpawnServerTime) < spawnDebounceSeconds then return end
+    lastSpawnServerTime = now
+end)
+
+local function formatTime(seconds)
+    seconds = math.max(0, math.floor(seconds))
+    local h = math.floor(seconds / 3600)
+    local m = math.floor((seconds % 3600) / 60)
+    local s = seconds % 60
+    if h > 0 then
+        return string.format("%d:%02d:%02d", h, m, s)
+    end
+    return string.format("%02d:%02d", m, s)
+end
+
+task.spawn(function()
+    while task.wait(1) do
+        local now = serverNow()
+        local interval = currentInterval()
+        local remaining, sub
+
+        if lastSpawnServerTime then
+            local sinceSpawn = now - lastSpawnServerTime
+            remaining = interval - (sinceSpawn % interval)
+            if sinceSpawn < fruitLifetimeSeconds then
+                sub = "Fruit despawns in " .. formatTime(fruitLifetimeSeconds - sinceSpawn)
+            else
+                sub = "Synced to last seen spawn"
+            end
+        else
+            remaining = interval - (now % interval)
+            sub = "Estimate from server start (unverified)"
+        end
+
+        TimerLabel.Text = "Next fruit in ~" .. formatTime(remaining)
+        TimerSub.Text = sub
     end
 end)
 
